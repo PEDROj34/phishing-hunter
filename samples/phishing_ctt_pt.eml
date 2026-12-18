@@ -1,0 +1,19 @@
+Return-Path: <noreply@ctt-entregas.info>
+Authentication-Results: mx.example.pt;
+	spf=softfail smtp.mailfrom=ctt-entregas.info;
+	dkim=fail;
+	dmarc=none
+From: CTT Expresso <noreply@ctt-entregas.info>
+To: cliente@example.pt
+Subject: A sua encomenda está retida - ação necessária
+Date: Wed, 16 Dec 2026 18:01:02 +0000
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Caro cliente,</p>
+<p>A sua encomenda retida aguarda o pagamento de uma taxa alfandegária de 1,99 EUR.</p>
+<p>Se não pagar nas próximas 24 horas, a encomenda será devolvida ao remetente.</p>
+<p><a href="https://bit.ly/3xCtTpt">Clique aqui para pagar</a></p>
+<p>CTT - Correios de Portugal</p>
+</body></html>

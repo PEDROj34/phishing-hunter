@@ -1,0 +1,35 @@
+Return-Path: <noreply@github.com>
+Authentication-Results: mx.example.org;
+	spf=pass smtp.mailfrom=github.com;
+	dkim=pass header.d=github.com;
+	dmarc=pass header.from=github.com
+From: GitHub <noreply@github.com>
+To: dev@example.org
+Subject: [GitHub] A new SSH key was added to your account
+Date: Tue, 15 Dec 2026 10:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="B"
+
+--B
+Content-Type: text/plain; charset="utf-8"
+
+Hey there,
+
+A new public key was added to your account. If you did this, no action is needed.
+
+To review your keys visit https://github.com/settings/keys
+
+Thanks,
+The GitHub Team
+
+--B
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Hey there,</p>
+<p>A new public key was added to your account. If you did this, no action is needed.</p>
+<p><a href="https://github.com/settings/keys">https://github.com/settings/keys</a></p>
+<p>Thanks,<br>The GitHub Team</p>
+</body></html>
+
+--B--

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phishing-hunter"
+version = "0.1.0"
+description = "Offline, explainable phishing detection for URLs and emails (CLI + REST API)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["phishing", "security", "email", "threat-detection", "blue-team"]
+dependencies = []  # the core engine uses only the standard library
+
+[project.optional-dependencies]
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29", "ruff>=0.5"]
+
+[project.scripts]
+phishing-hunter = "phishing_hunter.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["phishing_hunter*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "RUF"]
+ignore = ["E402", "RUF001", "RUF003"]  # E402: importorskip before imports; RUF00x: intentional homoglyphs

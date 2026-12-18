@@ -1,0 +1,125 @@
+"""Command-line interface.
+
+Exit codes make it usable in scripts / pipelines:
+    0 = safe, 1 = suspicious, 2 = phishing, 3 = usage / input error
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import __version__
+from .email_analyzer import analyze_email
+from .models import Report, Severity, Verdict
+from .url_analyzer import analyze_url
+
+EXIT_CODES = {Verdict.SAFE: 0, Verdict.SUSPICIOUS: 1, Verdict.PHISHING: 2}
+
+_COLORS = {
+    Verdict.SAFE: "\033[32m", Verdict.SUSPICIOUS: "\033[33m", Verdict.PHISHING: "\033[31m",
+    Severity.CRITICAL: "\033[1;31m", Severity.HIGH: "\033[31m", Severity.MEDIUM: "\033[33m",
+    Severity.LOW: "\033[36m", Severity.INFO: "\033[90m",
+}
+_RESET, _BOLD = "\033[0m", "\033[1m"
+
+
+def _use_color(stream) -> bool:
+    return stream.isatty() and "NO_COLOR" not in os.environ
+
+
+def _c(text: str, key, color: bool) -> str:
+    return f"{_COLORS[key]}{text}{_RESET}" if color else text
+
+
+def _bar(score: int, width: int = 30) -> str:
+    filled = round(score / 100 * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+def render(report: Report, color: bool, indent: str = "") -> str:
+    v = report.verdict
+    lines = [
+        f"{indent}{_BOLD if color else ''}{report.kind.upper()}{_RESET if color else ''}  {report.target}",
+        f"{indent}Score  {_c(_bar(report.score), v, color)} {report.score}/100  → {_c(v.value.upper(), v, color)}",
+    ]
+    for f in sorted(report.findings, key=lambda f: -f.score):
+        tag = _c(f"[{f.severity.value.upper():8}]", f.severity, color)
+        lines.append(f"{indent}  {tag} +{f.score:<3} {f.title}")
+        lines.append(f"{indent}               {f.detail}")
+    if report.children:
+        flagged = [c for c in report.children if c.verdict is not Verdict.SAFE]
+        lines.append(f"{indent}  Links analysed: {len(report.children)} ({len(flagged)} flagged)")
+        for child in flagged:
+            lines.append("")
+            lines.append(render(child, color, indent + "    "))
+    return "\n".join(lines)
+
+
+def _emit(report: Report, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(render(report, _use_color(sys.stdout)))
+    return EXIT_CODES[report.verdict]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="phishing-hunter",
+        description="Offline, explainable phishing detection for URLs and emails.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_url = sub.add_parser("url", help="analyse one or more URLs")
+    p_url.add_argument("urls", nargs="+", help="URL(s) to analyse ('-' reads one per line from stdin)")
+    p_url.add_argument("--json", action="store_true", help="output JSON")
+
+    p_mail = sub.add_parser("email", help="analyse a raw .eml file")
+    p_mail.add_argument("file", help="path to .eml file ('-' for stdin)")
+    p_mail.add_argument("--json", action="store_true", help="output JSON")
+
+    p_srv = sub.add_parser("serve", help="run the REST API (requires the 'api' extra)")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8000)
+
+    args = parser.parse_args(argv)
+
+    if args.command == "url":
+        urls = args.urls
+        if urls == ["-"]:
+            urls = [line.strip() for line in sys.stdin if line.strip()]
+        reports = [analyze_url(u) for u in urls]
+        if args.json:
+            payload = [r.to_dict() for r in reports]
+            print(json.dumps(payload[0] if len(payload) == 1 else payload, indent=2, ensure_ascii=False))
+        else:
+            print("\n\n".join(render(r, _use_color(sys.stdout)) for r in reports))
+        return max(EXIT_CODES[r.verdict] for r in reports)
+
+    if args.command == "email":
+        try:
+            raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
+        return _emit(analyze_email(raw, name=args.file), args.json)
+
+    if args.command == "serve":
+        try:
+            import uvicorn
+        except ImportError:
+            print("error: install the API extra first:  pip install 'phishing-hunter[api]'", file=sys.stderr)
+            return 3
+        uvicorn.run("phishing_hunter.api:app", host=args.host, port=args.port)
+        return 0
+
+    return 3  # pragma: no cover
+
+
+if __name__ == "__main__":
+    sys.exit(main())
