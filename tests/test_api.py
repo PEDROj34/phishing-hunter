@@ -38,3 +38,28 @@ def test_analyze_email_json_and_raw():
 def test_validation_errors():
     assert client.post("/analyze/url", json={"url": ""}).status_code == 422
     assert client.post("/analyze/eml", content=b"").status_code == 400
+
+
+def test_batch_item_length_is_limited():
+    r = client.post("/analyze/urls", json={"urls": ["https://a.example/" + "x" * 5000]})
+    assert r.status_code == 422
+
+
+def test_email_json_size_is_limited():
+    from phishing_hunter.api import MAX_EMAIL_BYTES
+    r = client.post("/analyze/email", json={"raw": "a" * (MAX_EMAIL_BYTES + 1)})
+    assert r.status_code in (413, 422)
+
+
+def test_eml_body_too_large_is_rejected():
+    r = client.post("/analyze/eml", content=b"a" * (6 * 1024 * 1024))
+    assert r.status_code == 413
+
+
+def test_eml_chunked_body_too_large_is_rejected():
+    def chunks():
+        for _ in range(7):
+            yield b"a" * (1024 * 1024)
+
+    r = client.post("/analyze/eml", content=chunks())
+    assert r.status_code == 413

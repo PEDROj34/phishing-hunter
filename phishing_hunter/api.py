@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -10,6 +12,7 @@ from .email_analyzer import analyze_email
 from .url_analyzer import analyze_url
 
 MAX_EMAIL_BYTES = 5 * 1024 * 1024
+MAX_URL_LENGTH = 4096
 MAX_BATCH = 100
 
 app = FastAPI(
@@ -21,15 +24,18 @@ app = FastAPI(
 
 
 class UrlRequest(BaseModel):
-    url: str = Field(..., min_length=1, max_length=4096, examples=["http://paypa1-secure.xyz/login"])
+    url: str = Field(..., min_length=1, max_length=MAX_URL_LENGTH, examples=["http://paypa1-secure.xyz/login"])
 
 
 class UrlBatchRequest(BaseModel):
-    urls: list[str] = Field(..., min_length=1, max_length=MAX_BATCH)
+    # Limit each item too, not only the list: 100 URLs of 1 MB each would otherwise pass.
+    urls: list[Annotated[str, Field(min_length=1, max_length=MAX_URL_LENGTH)]] = Field(
+        ..., min_length=1, max_length=MAX_BATCH)
 
 
 class EmailRequest(BaseModel):
-    raw: str = Field(..., min_length=1, description="The full raw email (RFC 5322), as in a .eml file.")
+    raw: str = Field(..., min_length=1, max_length=MAX_EMAIL_BYTES,
+                     description="The full raw email (RFC 5322), as in a .eml file.")
 
 
 @app.get("/health")
@@ -57,9 +63,16 @@ def analyze_email_endpoint(body: EmailRequest) -> dict:
 @app.post("/analyze/eml", summary="Analyse a raw .eml sent as the request body")
 async def analyze_eml_endpoint(request: Request) -> dict:
     """`curl --data-binary @mail.eml -H 'Content-Type: message/rfc822' .../analyze/eml`"""
-    raw = await request.body()
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_EMAIL_BYTES:
+        raise HTTPException(413, "Email too large")
+    # Read in chunks and stop as soon as the limit is crossed: a chunked upload has no
+    # Content-Length, and request.body() would buffer all of it into memory first.
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_EMAIL_BYTES:
+            raise HTTPException(413, "Email too large")
     if not raw:
         raise HTTPException(400, "Empty body")
-    if len(raw) > MAX_EMAIL_BYTES:
-        raise HTTPException(413, "Email too large")
-    return analyze_email(raw).to_dict()
+    return analyze_email(bytes(raw)).to_dict()

@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from phishing_hunter import Verdict, analyze_url
@@ -17,6 +19,14 @@ def rules(url: str) -> set[str]:
     "https://pineapple-recipes.com/",
     "https://stream.example.com/watch",
     "https://en.wikipedia.org/wiki/Phishing",
+    # False positives reported by the swarm review
+    "https://www.google.pt/",
+    "https://www.amazon.com.br/",
+    "https://s3.amazonaws.com/bucket/file",
+    "https://appleinsider.com/",
+    "https://www.finance.si/",
+    "https://upload.wikimedia.org/wikipedia/commons/a/ab/Logo.svg",
+    "https://code.jquery.com/jquery.js",
 ])
 def test_legitimate_urls_are_safe(url):
     assert analyze_url(url).verdict is Verdict.SAFE, analyze_url(url).to_dict()
@@ -39,6 +49,19 @@ def test_legitimate_urls_are_safe(url):
     ("https://example.com/files/invoice.pdf.exe", "executable-download"),
     ("https://example.com/redirect?to=https://evil.example", "embedded-url"),
     ("javascript:alert(1)", "dangerous-scheme"),
+    ("https://paypalsecure.com", "brand-in-domain"),
+    # Browser-style parsing (WHATWG): one slash, backslash in the authority
+    ("https:/paypa1.com/login", "lookalike-domain"),
+    ("https://paypa1.com\\@paypal.com/signin", "lookalike-domain"),
+    # inet_aton IP tricks
+    ("http://0300.0250.0012.0005/paypal/login", "ip-host"),
+    ("http://127.1/login", "ip-host"),
+    ("http://0177.0.0.1/", "ip-host"),
+    ("http://0xc0a80a05/", "ip-host"),
+    # Homographs from other scripts
+    ("https://\u0251pple.com/signin", "lookalike-domain"),        # IPA 'ɑ'
+    ("https://a\u03c1\u03c1le.com", "lookalike-domain"),          # Greek 'ρρ'
+    ("https://g\u0585\u0585gle.com", "mixed-script-label"),       # Armenian 'օօ'
 ])
 def test_indicators_are_detected(url, expected_rule):
     assert expected_rule in rules(url)
@@ -76,3 +99,46 @@ def test_helpers():
 
 def test_url_without_scheme():
     assert analyze_url("paypa1.com").verdict is not Verdict.SAFE
+
+
+@pytest.mark.parametrize("host", ["1" * 50_000, "q" * 100_000, "a." * 200 + "com"])
+def test_oversized_host_is_rejected_fast(host):
+    start = time.perf_counter()
+    report = analyze_url(f"http://{host}.com/")
+    assert time.perf_counter() - start < 1
+    assert "oversized-host" in {f.rule for f in report.findings}
+
+
+def test_random_domain_regex_is_linear():
+    start = time.perf_counter()
+    analyze_url("http://" + "a1" * 30 + ".com/")
+    assert time.perf_counter() - start < 1
+
+
+def test_backslash_userinfo_names_the_real_host():
+    report = analyze_url("https://paypa1.com\\@paypal.com/signin")
+    for f in report.findings:
+        if f.rule == "userinfo-trick":
+            assert "'paypal.com'" not in f.detail
+
+
+def test_cyrillic_only_domain_is_not_mixed_script():
+    assert "mixed-script-label" not in rules("https://\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444")
+
+
+def test_open_redirect_to_phishing_is_scored():
+    report = analyze_url("https://www.google.com/url?q=https://paypa1.xyz/login")
+    assert report.verdict is Verdict.PHISHING
+    assert "redirect-to-malicious" in {f.rule for f in report.findings}
+    assert len(report.children) == 1
+
+
+def test_open_redirect_to_safe_site_is_not_flagged():
+    found = rules("https://example.com/redirect?to=https://github.com")
+    assert not found & {"redirect-to-malicious", "redirect-to-suspicious"}
+
+
+def test_redirect_chain_stops_at_depth_one():
+    report = analyze_url("https://a.example/r?u=https://b.example/r?u=https://paypa1.xyz/login")
+    assert len(report.children) == 1
+    assert report.children[0].children == []
